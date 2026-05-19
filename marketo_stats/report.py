@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 import html
 from datetime import datetime
 
@@ -34,6 +35,19 @@ border-bottom:1px solid #334155}
 .notes{margin-top:30px;font-size:13px;color:var(--muted)}
 .notes li{margin-left:18px}
 footer{margin-top:40px;color:var(--muted);font-size:12px;text-align:center}
+.chart{background:var(--card);border:1px solid #334155;border-radius:14px;
+padding:20px 22px;margin-top:18px}
+.chart h2{font-size:16px;margin-bottom:6px}
+.chart .tot{color:var(--muted);font-size:13px;margin-bottom:10px}
+.chart svg{width:100%;height:auto;display:block}
+table{width:100%;border-collapse:collapse;margin-top:18px;font-size:14px;
+background:var(--card);border:1px solid #334155;border-radius:14px;
+overflow:hidden}
+th,td{padding:10px 12px;text-align:right;border-bottom:1px solid #334155}
+th:first-child,td:first-child{text-align:left}
+thead th{color:var(--accent);font-size:12px;text-transform:uppercase;
+letter-spacing:.04em}
+tbody tr:last-child td{border-bottom:none}
 """
 
 
@@ -86,3 +100,144 @@ def render_html(stats: MonthlyStats) -> str:
 {notes_block}
 <footer>Generated {generated} by marketo_stats</footer>
 </div></body></html>"""
+
+
+def _nice_max(value: int) -> int:
+    if value <= 0:
+        return 1
+    import math
+
+    exp = math.floor(math.log10(value))
+    base = 10 ** exp
+    for mult in (1, 2, 2.5, 5, 10):
+        if value <= mult * base:
+            return int(mult * base)
+    return int(10 * base)
+
+
+def _bar_chart(title: str, labels: list[str], values: list[int]) -> str:
+    W, H = 880, 280
+    pad_l, pad_r, pad_t, pad_b = 52, 16, 16, 52
+    plot_w = W - pad_l - pad_r
+    plot_h = H - pad_t - pad_b
+    top = _nice_max(max(values) if values else 1)
+    n = max(len(values), 1)
+    slot = plot_w / n
+    bw = min(slot * 0.6, 70)
+
+    parts = [f'<svg viewBox="0 0 {W} {H}" role="img" '
+             f'aria-label="{html.escape(title)} bar chart">']
+    # horizontal gridlines + y labels
+    for g in range(5):
+        gv = top * g / 4
+        y = pad_t + plot_h - (gv / top) * plot_h
+        parts.append(
+            f'<line x1="{pad_l}" y1="{y:.1f}" x2="{W - pad_r}" y2="{y:.1f}" '
+            f'stroke="#334155" stroke-width="1"/>'
+        )
+        parts.append(
+            f'<text x="{pad_l - 8}" y="{y + 4:.1f}" fill="#94a3b8" '
+            f'font-size="11" text-anchor="end">{int(round(gv)):,}</text>'
+        )
+    # bars
+    for i, (lab, val) in enumerate(zip(labels, values)):
+        cx = pad_l + slot * i + slot / 2
+        bh = (val / top) * plot_h if top else 0
+        x = cx - bw / 2
+        y = pad_t + plot_h - bh
+        parts.append(
+            f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" '
+            f'height="{bh:.1f}" rx="3" fill="#38bdf8"/>'
+        )
+        parts.append(
+            f'<text x="{cx:.1f}" y="{y - 6:.1f}" fill="#e2e8f0" '
+            f'font-size="11" text-anchor="middle">{val:,}</text>'
+        )
+        parts.append(
+            f'<text x="{cx:.1f}" y="{H - pad_b + 18:.1f}" fill="#94a3b8" '
+            f'font-size="11" text-anchor="middle">{html.escape(lab)}</text>'
+        )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def _short_label(s: MonthlyStats) -> str:
+    return f"{calendar.month_abbr[s.month]} {str(s.year)[2:]}"
+
+
+def render_trends(series: list[MonthlyStats]) -> str:
+    labels = [_short_label(s) for s in series]
+    period = f"{series[0].month_label} – {series[-1].month_label}"
+
+    measures = [
+        ("New contacts", [s.new_contacts for s in series]),
+        ("New accounts", [s.new_accounts for s in series]),
+        ("Contacts we can market to", [s.marketable_contacts for s in series]),
+        ("Unsubscribes", [s.unsubscribes for s in series]),
+        ("New deals identified", [s.total_new_deals for s in series]),
+        ("Brochure downloads", [s.brochure_downloads for s in series]),
+    ]
+    # Per-deal trend lines, if any deals are configured.
+    deal_names: list[str] = []
+    for s in series:
+        for name in s.deals:
+            if name not in deal_names:
+                deal_names.append(name)
+    for name in deal_names:
+        measures.append(
+            (f"Deals: {name}", [s.deals.get(name, 0) for s in series])
+        )
+
+    charts = "".join(
+        f'<div class="chart"><h2>{html.escape(t)}</h2>'
+        f'<div class="tot">Total over period: {sum(v):,}</div>'
+        f"{_bar_chart(t, labels, v)}</div>"
+        for t, v in measures
+    )
+
+    head = "".join(f"<th>{html.escape(l)}</th>" for l in labels)
+    rows = "".join(
+        f"<tr><td>{html.escape(t)}</td>"
+        + "".join(f"<td>{x:,}</td>" for x in v)
+        + "</tr>"
+        for t, v in measures
+    )
+
+    notes: list[str] = []
+    for s in series:
+        for nlabel in s.notes:
+            tagged = f"{s.month_label}: {nlabel}"
+            if tagged not in notes:
+                notes.append(tagged)
+    if notes:
+        items = "".join(f"<li>{html.escape(x)}</li>" for x in notes[:12])
+        more = "" if len(notes) <= 12 else f"<li>… and {len(notes) - 12} more</li>"
+        notes_block = (
+            f'<div class="notes"><strong>Notes</strong>'
+            f"<ul>{items}{more}</ul></div>"
+        )
+    else:
+        notes_block = ""
+
+    generated = datetime.now().strftime("%Y-%m-%d %H:%M")
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Marketo Monthly Stats — {html.escape(period)}</title>
+<style>{_CSS}</style></head>
+<body><div class="wrap">
+<header><h1>Team Key Statistics</h1></header>
+<div class="sub">{html.escape(period)} &middot; source: Adobe Marketo</div>
+{charts}
+<table><thead><tr><th>Measure</th>{head}</tr></thead>
+<tbody>{rows}</tbody></table>
+{notes_block}
+<footer>Generated {generated} by marketo_stats</footer>
+</div></body></html>"""
+
+
+def render(series: list[MonthlyStats]) -> str:
+    """Single month -> card view; multiple months -> graphed trend view."""
+    if len(series) == 1:
+        return render_html(series[0])
+    return render_trends(series)

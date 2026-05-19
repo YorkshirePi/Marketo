@@ -5,6 +5,7 @@ from __future__ import annotations
 import calendar
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Callable, Iterator
 
 from .client import (
     ACTIVITY_CLICK_LINK,
@@ -36,6 +37,39 @@ class MonthlyStats:
     @property
     def total_new_deals(self) -> int:
         return sum(self.deals.values())
+
+
+def month_range(
+    start_year: int, start_month: int, end_year: int, end_month: int
+) -> Iterator[tuple[int, int]]:
+    """Yield (year, month) inclusive from start to end."""
+    if (start_year, start_month) > (end_year, end_month):
+        raise SystemExit("Start month must not be after end month.")
+    y, m = start_year, start_month
+    while (y, m) <= (end_year, end_month):
+        yield y, m
+        m += 1
+        if m == 13:
+            m, y = 1, y + 1
+
+
+def gather_range(
+    client: MarketoClient,
+    cfg: Config,
+    start_year: int,
+    start_month: int,
+    end_year: int,
+    end_month: int,
+    progress: Callable[[str], None] | None = None,
+) -> list["MonthlyStats"]:
+    """Gather one MonthlyStats per month across an inclusive range."""
+    results: list[MonthlyStats] = []
+    months = list(month_range(start_year, start_month, end_year, end_month))
+    for i, (y, m) in enumerate(months, 1):
+        if progress:
+            progress(f"[{i}/{len(months)}] Fetching {calendar.month_name[m]} {y}…")
+        results.append(gather(client, cfg, y, m))
+    return results
 
 
 def _window(year: int, month: int, offset: str) -> tuple[str, str, datetime]:

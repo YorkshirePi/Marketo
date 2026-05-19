@@ -16,13 +16,34 @@ Metrics reported:
 
 No third-party dependencies — Python 3.9+ standard library only.
 
+## The app (no terminal needed)
+
+Double-click **`Marketo Stats.pyw`**. A window opens where you:
+
+1. pick your `config.json` (or tick **Demo mode** to preview with no login),
+2. enter a **From** and **To** month (e.g. `2025-09` to `2026-04`; set both
+   the same for a single month),
+3. click **Generate report**.
+
+The report opens automatically in your browser and is saved next to your
+config file. The filename always includes the period, e.g.
+`marketo_stats_2025-09_to_2026-04.html` or `marketo_stats_2026-04.html`.
+
+Requires Python 3.9+ from [python.org](https://www.python.org/downloads/)
+(its installer includes Tkinter, which the app uses — nothing else to
+install). On Windows, if double-click opens the file in an editor instead of
+running it, right-click → *Open with* → *Python*.
+
+Pick a single month and you get the card view; pick a range and you get a
+trend report with a bar chart per measure plus a month-by-month table.
+
 ## Quick preview (no credentials)
 
 ```bash
-python -m marketo_stats --demo -o sample.html
+python -m marketo_stats --demo --from 2025-09 --to 2026-04
 ```
 
-Open `sample.html` to see the report layout with example numbers.
+Or just tick **Demo mode** in the app.
 
 ## Real run
 
@@ -53,11 +74,16 @@ Open `sample.html` to see the report layout with example numbers.
    export MARKETO_CLIENT_SECRET=...
    ```
 
-3. Generate the report (defaults to the previous calendar month):
+3. Generate the report — use the app, or the terminal:
 
    ```bash
-   python -m marketo_stats --month 2024-03 -o march.html
+   python -m marketo_stats --month 2026-04                 # one month
+   python -m marketo_stats --from 2025-09 --to 2026-04      # range, graphed
    ```
+
+   With no month given it defaults to the previous calendar month. The output
+   filename includes the period automatically; override with `-o name.html`
+   if you want.
 
 ## Notes
 
@@ -78,3 +104,6 @@ team reads it:
 ```cron
 0 6 1 * * cd /path/to/Marketo && python -m marketo_stats -o /var/www/marketo/index.html
 ```
+
+(For a rolling trend, e.g. the last 12 months, schedule
+`python -m marketo_stats --from 2025-06 --to 2026-05`.)
