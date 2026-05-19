@@ -11,24 +11,18 @@ import os
 import queue
 import threading
 import webbrowser
-from datetime import date
 
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from .client import MarketoClient
-from .config import Config
-from .report import render
-from .stats import gather_range, month_range
-from .__main__ import _default_name, _demo_series, _parse_month
-
-
-def _prev_month() -> str:
-    pm = date.today().replace(day=1)
-    pm = pm.replace(year=pm.year - 1, month=12) if pm.month == 1 else pm.replace(
-        month=pm.month - 1
-    )
-    return f"{pm.year:04d}-{pm.month:02d}"
+from .__main__ import _parse_month, _prev_month, build_stats_map
+from .periods import (
+    plan_last12,
+    plan_month_vs_prior_year,
+    plan_range,
+    plan_ytd_vs_prior,
+)
+from .report import build_html
 
 
 class App:
@@ -36,15 +30,16 @@ class App:
         self.root = root
         self.log_q: "queue.Queue[str]" = queue.Queue()
         root.title("Marketo Monthly Stats")
-        root.geometry("640x520")
-        root.minsize(560, 480)
+        root.geometry("660x560")
+        root.minsize(600, 520)
 
         pad = {"padx": 10, "pady": 6}
         frm = ttk.Frame(root)
         frm.pack(fill="x", **pad)
 
         default_cfg = os.path.abspath("config.json")
-        prev = _prev_month()
+        py, pm = _prev_month()
+        prev = f"{py:04d}-{pm:02d}"
         self.cfg_var = tk.StringVar(value=default_cfg)
         self.from_var = tk.StringVar(value=prev)
         self.to_var = tk.StringVar(value=prev)
@@ -62,24 +57,50 @@ class App:
         ttk.Entry(frm, textvariable=self.from_var, width=14).grid(
             row=1, column=1, sticky="w"
         )
-        ttk.Label(frm, text="To (YYYY-MM)").grid(row=2, column=0, sticky="w")
+        ttk.Label(frm, text="To / reference (YYYY-MM)").grid(
+            row=2, column=0, sticky="w"
+        )
         ttk.Entry(frm, textvariable=self.to_var, width=14).grid(
             row=2, column=1, sticky="w"
         )
         ttk.Checkbutton(
-            frm, text="Demo mode (sample data, no Marketo login)",
+            frm,
+            text="Demo mode (sample data, no Marketo login)",
             variable=self.demo_var,
         ).grid(row=3, column=1, sticky="w", pady=4)
-
         frm.columnconfigure(1, weight=1)
 
-        self.run_btn = ttk.Button(
-            root, text="Generate report", command=self._start
-        )
-        self.run_btn.pack(pady=8)
+        ttk.Label(
+            root,
+            text="Presets use the 'To / reference' month as their anchor.",
+        ).pack(anchor="w", padx=12)
+
+        btns = ttk.Frame(root)
+        btns.pack(fill="x", padx=10, pady=8)
+        self.buttons = [
+            ttk.Button(
+                btns, text="Custom range (From → To)",
+                command=lambda: self._go("range"),
+            ),
+            ttk.Button(
+                btns, text="Last 12 months", command=lambda: self._go("last12")
+            ),
+            ttk.Button(
+                btns, text="YTD vs prior YTD",
+                command=lambda: self._go("ytd"),
+            ),
+            ttk.Button(
+                btns, text="Month vs same month last year",
+                command=lambda: self._go("mvy"),
+            ),
+        ]
+        for i, b in enumerate(self.buttons):
+            b.grid(row=i // 2, column=i % 2, sticky="we", padx=4, pady=4)
+        btns.columnconfigure(0, weight=1)
+        btns.columnconfigure(1, weight=1)
 
         ttk.Label(root, text="Progress").pack(anchor="w", padx=10)
-        self.log = tk.Text(root, height=16, wrap="word", state="disabled")
+        self.log = tk.Text(root, height=15, wrap="word", state="disabled")
         self.log.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
         self._poll_log()
@@ -104,52 +125,42 @@ class App:
             self.log.configure(state="disabled")
         self.root.after(150, self._poll_log)
 
-    def _start(self) -> None:
+    def _set_buttons(self, enabled: bool) -> None:
+        for b in self.buttons:
+            b.configure(state="normal" if enabled else "disabled")
+
+    def _go(self, kind: str) -> None:
         try:
-            sy, sm = _parse_month(self.from_var.get().strip())
-            ey, em = _parse_month(self.to_var.get().strip())
-            months = list(month_range(sy, sm, ey, em))
+            ay, am = _parse_month(self.to_var.get().strip())
+            if kind == "range":
+                sy, sm = _parse_month(self.from_var.get().strip())
+                plan = plan_range(sy, sm, ay, am)
+            elif kind == "last12":
+                plan = plan_last12(ay, am)
+            elif kind == "ytd":
+                plan = plan_ytd_vs_prior(ay, am)
+            else:
+                plan = plan_month_vs_prior_year(ay, am)
         except SystemExit as exc:
             messagebox.showerror("Invalid dates", str(exc))
             return
-        self.run_btn.configure(state="disabled")
-        threading.Thread(
-            target=self._work, args=(sy, sm, ey, em, months), daemon=True
-        ).start()
+        self._set_buttons(False)
+        threading.Thread(target=self._work, args=(plan,), daemon=True).start()
 
-    def _work(self, sy, sm, ey, em, months) -> None:
+    def _work(self, plan) -> None:
         try:
             cfg_path = self.cfg_var.get().strip()
-            out_dir = (
-                os.path.dirname(cfg_path) if os.path.dirname(cfg_path) else "."
-            )
-            output = os.path.join(out_dir, _default_name(months))
+            out_dir = os.path.dirname(cfg_path) or "."
+            output = os.path.join(out_dir, f"{plan.name}.html")
 
             if self.demo_var.get():
                 self._say("Building demo report (no Marketo login)…")
-                series = _demo_series(months)
-            else:
-                self._say(f"Loading config: {cfg_path}")
-                cfg = Config.load(cfg_path)
-                cfg.require_connection()
-                client = MarketoClient(
-                    cfg.base_url, cfg.client_id, cfg.client_secret
-                )
-                series = gather_range(
-                    client, cfg, sy, sm, ey, em, progress=self._say
-                )
-
+            stats_map = build_stats_map(
+                plan, self.demo_var.get(), cfg_path, progress=self._say
+            )
             with open(output, "w", encoding="utf-8") as fh:
-                fh.write(render(series))
+                fh.write(build_html(plan, stats_map))
 
-            for s in series:
-                self._say(
-                    f"  {s.month_label}: contacts={s.new_contacts} "
-                    f"accounts={s.new_accounts} unsub={s.unsubscribes} "
-                    f"marketable={s.marketable_contacts} "
-                    f"deals={s.total_new_deals} "
-                    f"brochures={s.brochure_downloads}"
-                )
             self._say(f"\nDone. Saved: {output}")
             self._say("Opening in your browser…")
             webbrowser.open("file://" + os.path.abspath(output))
@@ -158,7 +169,7 @@ class App:
         except Exception as exc:  # surface any failure in the window
             self._say(f"\nError: {exc}")
         finally:
-            self.root.after(0, lambda: self.run_btn.configure(state="normal"))
+            self.root.after(0, lambda: self._set_buttons(True))
 
 
 def main() -> int:

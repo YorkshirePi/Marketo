@@ -48,6 +48,12 @@ th:first-child,td:first-child{text-align:left}
 thead th{color:var(--accent);font-size:12px;text-transform:uppercase;
 letter-spacing:.04em}
 tbody tr:last-child td{border-bottom:none}
+.legend{display:flex;gap:22px;margin-top:14px;font-size:13px;
+color:var(--muted)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;
+margin-right:7px;vertical-align:middle}
+.up{color:var(--good)}
+.down{color:#f87171}
 """
 
 
@@ -165,11 +171,11 @@ def _short_label(s: MonthlyStats) -> str:
     return f"{calendar.month_abbr[s.month]} {str(s.year)[2:]}"
 
 
-def render_trends(series: list[MonthlyStats]) -> str:
-    labels = [_short_label(s) for s in series]
-    period = f"{series[0].month_label} – {series[-1].month_label}"
-
-    measures = [
+def _measure_series(
+    series: list[MonthlyStats],
+) -> list[tuple[str, list[int]]]:
+    """Ordered (label, per-month values) for every reported measure."""
+    out: list[tuple[str, list[int]]] = [
         ("New contacts", [s.new_contacts for s in series]),
         ("New accounts", [s.new_accounts for s in series]),
         ("Contacts we can market to", [s.marketable_contacts for s in series]),
@@ -177,16 +183,155 @@ def render_trends(series: list[MonthlyStats]) -> str:
         ("New deals identified", [s.total_new_deals for s in series]),
         ("Brochure downloads", [s.brochure_downloads for s in series]),
     ]
-    # Per-deal trend lines, if any deals are configured.
     deal_names: list[str] = []
     for s in series:
         for name in s.deals:
             if name not in deal_names:
                 deal_names.append(name)
     for name in deal_names:
-        measures.append(
-            (f"Deals: {name}", [s.deals.get(name, 0) for s in series])
+        out.append((f"Deals: {name}", [s.deals.get(name, 0) for s in series]))
+    return out
+
+
+_COLOR_A = "#38bdf8"  # current period
+_COLOR_B = "#f59e0b"  # comparison period
+
+
+def _grouped_bar_chart(
+    title: str,
+    categories: list[str],
+    a_vals: list[int],
+    b_vals: list[int],
+) -> str:
+    W, H = 880, 290
+    pad_l, pad_r, pad_t, pad_b = 52, 16, 16, 50
+    plot_w = W - pad_l - pad_r
+    plot_h = H - pad_t - pad_b
+    top = _nice_max(max([*a_vals, *b_vals, 1]))
+    n = max(len(categories), 1)
+    slot = plot_w / n
+    bw = min(slot * 0.30, 46)
+
+    parts = [f'<svg viewBox="0 0 {W} {H}" role="img" '
+             f'aria-label="{html.escape(title)} comparison chart">']
+    for g in range(5):
+        gv = top * g / 4
+        y = pad_t + plot_h - (gv / top) * plot_h
+        parts.append(
+            f'<line x1="{pad_l}" y1="{y:.1f}" x2="{W - pad_r}" y2="{y:.1f}" '
+            f'stroke="#334155" stroke-width="1"/>'
         )
+        parts.append(
+            f'<text x="{pad_l - 8}" y="{y + 4:.1f}" fill="#94a3b8" '
+            f'font-size="11" text-anchor="end">{int(round(gv)):,}</text>'
+        )
+    for i, cat in enumerate(categories):
+        center = pad_l + slot * i + slot / 2
+        for off, val, color in (
+            (-bw / 2 - 2, b_vals[i], _COLOR_B),
+            (bw / 2 + 2, a_vals[i], _COLOR_A),
+        ):
+            bh = (val / top) * plot_h if top else 0
+            x = center + off - bw / 2
+            y = pad_t + plot_h - bh
+            parts.append(
+                f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" '
+                f'height="{bh:.1f}" rx="3" fill="{color}"/>'
+            )
+            parts.append(
+                f'<text x="{x + bw / 2:.1f}" y="{y - 6:.1f}" fill="#e2e8f0" '
+                f'font-size="10" text-anchor="middle">{val:,}</text>'
+            )
+        parts.append(
+            f'<text x="{center:.1f}" y="{H - pad_b + 20:.1f}" fill="#94a3b8" '
+            f'font-size="11" text-anchor="middle">{html.escape(cat)}</text>'
+        )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def render_comparison(
+    a_series: list[MonthlyStats],
+    b_series: list[MonthlyStats],
+    cat_labels: list[str],
+    a_label: str,
+    b_label: str,
+    title: str,
+) -> str:
+    a_measures = _measure_series(a_series)
+    b_measures = dict(_measure_series(b_series))
+
+    legend = (
+        f'<div class="legend">'
+        f'<span><i style="background:{_COLOR_A}"></i>'
+        f"{html.escape(a_label)}</span>"
+        f'<span><i style="background:{_COLOR_B}"></i>'
+        f"{html.escape(b_label)}</span></div>"
+    )
+
+    def _delta(a: int, b: int) -> str:
+        if b == 0:
+            return "n/a" if a == 0 else "new"
+        pct = (a - b) / b * 100
+        arrow = "▲" if pct > 0 else ("▼" if pct < 0 else "■")
+        cls = "up" if pct > 0 else ("down" if pct < 0 else "")
+        return f'<span class="{cls}">{arrow} {abs(pct):.0f}%</span>'
+
+    chart_blocks = []
+    table_rows = []
+    for label, a_vals in a_measures:
+        b_vals = b_measures.get(label, [0] * len(a_vals))
+        ta, tb = sum(a_vals), sum(b_vals)
+        chart_blocks.append(
+            f'<div class="chart"><h2>{html.escape(label)}</h2>'
+            f'<div class="tot">{html.escape(a_label)}: {ta:,} &nbsp;·&nbsp; '
+            f"{html.escape(b_label)}: {tb:,} &nbsp;·&nbsp; {_delta(ta, tb)}</div>"
+            f"{_grouped_bar_chart(label, cat_labels, a_vals, b_vals)}</div>"
+        )
+        table_rows.append(
+            f"<tr><td>{html.escape(label)}</td>"
+            f"<td>{ta:,}</td><td>{tb:,}</td><td>{_delta(ta, tb)}</td></tr>"
+        )
+
+    notes: list[str] = []
+    for s in [*a_series, *b_series]:
+        for nlabel in s.notes:
+            tagged = f"{s.month_label}: {nlabel}"
+            if tagged not in notes:
+                notes.append(tagged)
+    notes_block = ""
+    if notes:
+        items = "".join(f"<li>{html.escape(x)}</li>" for x in notes[:12])
+        more = "" if len(notes) <= 12 else f"<li>… and {len(notes) - 12} more</li>"
+        notes_block = (
+            f'<div class="notes"><strong>Notes</strong>'
+            f"<ul>{items}{more}</ul></div>"
+        )
+
+    generated = datetime.now().strftime("%Y-%m-%d %H:%M")
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Marketo Stats — {html.escape(title)}</title>
+<style>{_CSS}</style></head>
+<body><div class="wrap">
+<header><h1>Team Key Statistics</h1></header>
+<div class="sub">{html.escape(title)} &middot; source: Adobe Marketo</div>
+{legend}
+{''.join(chart_blocks)}
+<table><thead><tr><th>Measure</th><th>{html.escape(a_label)}</th>
+<th>{html.escape(b_label)}</th><th>Change</th></tr></thead>
+<tbody>{''.join(table_rows)}</tbody></table>
+{notes_block}
+<footer>Generated {generated} by marketo_stats</footer>
+</div></body></html>"""
+
+
+def render_trends(series: list[MonthlyStats]) -> str:
+    labels = [_short_label(s) for s in series]
+    period = f"{series[0].month_label} – {series[-1].month_label}"
+
+    measures = _measure_series(series)
 
     charts = "".join(
         f'<div class="chart"><h2>{html.escape(t)}</h2>'
@@ -241,3 +386,14 @@ def render(series: list[MonthlyStats]) -> str:
     if len(series) == 1:
         return render_html(series[0])
     return render_trends(series)
+
+
+def build_html(plan, stats_map: dict[tuple[int, int], MonthlyStats]) -> str:
+    """Render a Plan (from periods.py) using already-fetched month stats."""
+    if plan.kind == "compare":
+        a = [stats_map[ym] for ym in plan.a_months]
+        b = [stats_map[ym] for ym in plan.b_months]
+        return render_comparison(
+            a, b, plan.cat_labels, plan.a_label, plan.b_label, plan.title
+        )
+    return render([stats_map[ym] for ym in plan.trend_months])

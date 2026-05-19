@@ -21,9 +21,17 @@ No third-party dependencies — Python 3.9+ standard library only.
 Double-click **`Marketo Stats.pyw`**. A window opens where you:
 
 1. pick your `config.json` (or tick **Demo mode** to preview with no login),
-2. enter a **From** and **To** month (e.g. `2025-09` to `2026-04`; set both
-   the same for a single month),
-3. click **Generate report**.
+2. set the **From** and **To / reference** month,
+3. click one of the buttons:
+   - **Custom range** — every month From → To, with a bar chart per measure.
+   - **Last 12 months** — the 12 months ending at the reference month.
+   - **YTD vs prior YTD** — Jan→reference month this year vs the same span
+     last year, both periods drawn in different colours.
+   - **Month vs same month last year** — the reference month vs that month a
+     year earlier, in different colours.
+
+Presets use the **To / reference** month as their anchor; only Custom range
+uses the From month.
 
 The report opens automatically in your browser and is saved next to your
 config file. The filename always includes the period, e.g.
@@ -79,6 +87,9 @@ Or just tick **Demo mode** in the app.
    ```bash
    python -m marketo_stats --month 2026-04                 # one month
    python -m marketo_stats --from 2025-09 --to 2026-04      # range, graphed
+   python -m marketo_stats --last12 --month 2026-04         # trailing 12
+   python -m marketo_stats --ytd-vs-prior --month 2026-04   # YTD vs prior YTD
+   python -m marketo_stats --month-vs-prior-year --month 2026-04
    ```
 
    With no month given it defaults to the previous calendar month. The output
