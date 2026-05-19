@@ -1,1 +1,80 @@
-# Marketo
+# Marketo Monthly Team Statistics
+
+Generates a standalone HTML dashboard of key team metrics for a given month,
+pulled from the Adobe Marketo REST API.
+
+Metrics reported:
+
+| Metric | Source in Marketo |
+|---|---|
+| New contacts | `New Lead` activity (type 12) |
+| New accounts | distinct company across the month's new contacts |
+| Unsubscribes | `Unsubscribe Email` activity (type 22) |
+| New deals identified (New Linac, New SGRT purchase) | configurable activity types (`deal_definitions`) |
+| Contacts we can market to | members of a configured list, excluding unsubscribed / suspended / invalid |
+| Brochure downloads | `Fill Out Form` (type 2) for configured forms and/or `Click Link` (type 11) matching configured URL patterns |
+
+No third-party dependencies — Python 3.9+ standard library only.
+
+## Quick preview (no credentials)
+
+```bash
+python -m marketo_stats --demo -o sample.html
+```
+
+Open `sample.html` to see the report layout with example numbers.
+
+## Real run
+
+1. Create a Marketo **Custom Service** (Admin → LaunchPoint) to get a
+   `client_id` / `client_secret`, and note your REST endpoint base URL
+   (Admin → Web Services), e.g. `https://123-ABC-456.mktorest.com`.
+2. Copy and fill in the config:
+
+   ```bash
+   cp config.example.json config.json
+   ```
+
+   - `marketable_list_id`: id of the Marketo list/smart list representing your
+     marketable database.
+   - `brochure_form_ids`: form ids of gated brochure/datasheet forms.
+   - `brochure_link_patterns`: URL fragments that indicate a brochure click
+     (used when brochures are ungated links).
+   - `deal_definitions`: map your "deal identified" signals to the Marketo
+     activity type that records them. Use the optional `attribute`/`value`
+     filter when one activity type covers several deal kinds. Find activity
+     type ids via `GET /rest/v1/activities/types.json`.
+
+   Secrets are best supplied via environment variables instead of the file:
+
+   ```bash
+   export MARKETO_BASE_URL=https://123-ABC-456.mktorest.com
+   export MARKETO_CLIENT_ID=...
+   export MARKETO_CLIENT_SECRET=...
+   ```
+
+3. Generate the report (defaults to the previous calendar month):
+
+   ```bash
+   python -m marketo_stats --month 2024-03 -o march.html
+   ```
+
+## Notes
+
+- Any metric whose configuration is missing is skipped and called out in a
+  "Notes" section on the report rather than failing the whole run.
+- "New accounts" is derived as the count of distinct companies among the
+  month's new contacts, since Marketo company objects are not queryable by
+  creation date over REST. Adjust `stats.py` if you sync accounts from CRM and
+  prefer a different definition.
+- The client handles OAuth token refresh, result paging, Marketo rate-limit
+  back-off, and transient network retries.
+
+## Monthly automation
+
+Run it on a schedule (e.g. cron on the 1st) and publish the HTML wherever the
+team reads it:
+
+```cron
+0 6 1 * * cd /path/to/Marketo && python -m marketo_stats -o /var/www/marketo/index.html
+```

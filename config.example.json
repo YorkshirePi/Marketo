@@ -1,0 +1,18 @@
+{
+  "base_url": "https://123-ABC-456.mktorest.com",
+  "client_id": "set-via-MARKETO_CLIENT_ID-env-or-here",
+  "client_secret": "set-via-MARKETO_CLIENT_SECRET-env-or-here",
+
+  "marketable_list_id": 1001,
+
+  "brochure_form_ids": [42, 57],
+  "brochure_link_patterns": ["/brochure", "/datasheet", ".pdf"],
+
+  "deal_definitions": [
+    { "name": "New Linac", "activity_type_id": 100001 },
+    { "name": "New SGRT Purchase", "activity_type_id": 100001,
+      "attribute": "Product Line", "value": "SGRT" }
+  ],
+
+  "utc_offset": "+00:00"
+}
