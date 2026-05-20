@@ -16,6 +16,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from .__main__ import _parse_month, _prev_month, build_stats_map
+from .client import MarketoClient
+from .config import Config
 from .periods import (
     plan_last12,
     plan_month_vs_prior_year,
@@ -99,6 +101,13 @@ class App:
         btns.columnconfigure(0, weight=1)
         btns.columnconfigure(1, weight=1)
 
+        self.list_btn = ttk.Button(
+            root,
+            text="List my Marketo activity types (to find deal names)",
+            command=self._list_activities,
+        )
+        self.list_btn.pack(padx=10, pady=(0, 4))
+
         ttk.Label(root, text="Progress").pack(anchor="w", padx=10)
         self.log = tk.Text(root, height=15, wrap="word", state="disabled")
         self.log.pack(fill="both", expand=True, padx=10, pady=(0, 10))
@@ -128,6 +137,31 @@ class App:
     def _set_buttons(self, enabled: bool) -> None:
         for b in self.buttons:
             b.configure(state="normal" if enabled else "disabled")
+        self.list_btn.configure(state="normal" if enabled else "disabled")
+
+    def _list_activities(self) -> None:
+        self._set_buttons(False)
+        threading.Thread(target=self._list_activities_worker, daemon=True).start()
+
+    def _list_activities_worker(self) -> None:
+        try:
+            cfg = Config.load(self.cfg_var.get().strip())
+            cfg.require_connection()
+            client = MarketoClient(cfg.base_url, cfg.client_id, cfg.client_secret)
+            self._say("Fetching activity types from your Marketo…")
+            types = client.activity_types()
+            self._say(f"\nFound {len(types)} activity types:\n")
+            for name, aid in sorted(types.items()):
+                self._say(f"  {aid:>6}  {name}")
+            self._say(
+                "\nTo count a deal, put its name into config.json under "
+                "deal_definitions, e.g.:\n"
+                '  {"name": "New Linac", "activity_name": "New Linac Notification"}'
+            )
+        except Exception as exc:
+            self._say(f"\nError: {exc}")
+        finally:
+            self.root.after(0, lambda: self._set_buttons(True))
 
     def _go(self, kind: str) -> None:
         try:

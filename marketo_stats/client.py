@@ -38,6 +38,7 @@ class MarketoClient:
         self._client_secret = client_secret
         self._token: str | None = None
         self._token_expiry = 0.0
+        self._activity_types: dict[str, int] | None = None
 
     # -- HTTP plumbing ----------------------------------------------------
 
@@ -97,6 +98,19 @@ class MarketoClient:
     _last_token_error = False
 
     # -- High level helpers ----------------------------------------------
+
+    def activity_types(self) -> dict[str, int]:
+        """Map of activity type name -> id for this Marketo instance.
+
+        Cached for the life of the client. Activity ids vary by instance
+        (especially for custom activities), so always discover by name.
+        """
+        if self._activity_types is None:
+            data = self.get("/rest/v1/activities/types.json")
+            self._activity_types = {
+                row["name"]: int(row["id"]) for row in data.get("result", [])
+            }
+        return self._activity_types
 
     def paging_token(self, since_datetime: str) -> str:
         data = self.get(

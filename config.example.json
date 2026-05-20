@@ -9,9 +9,8 @@
   "brochure_link_patterns": ["/brochure", "/datasheet", ".pdf"],
 
   "deal_definitions": [
-    { "name": "New Linac", "activity_type_id": 100001 },
-    { "name": "New SGRT Purchase", "activity_type_id": 100001,
-      "attribute": "Product Line", "value": "SGRT" }
+    { "name": "New Linac", "activity_name": "New Linac Notification" },
+    { "name": "New SGRT Purchase", "activity_name": "New SGRT Notification" }
   ],
 
   "utc_offset": "+00:00"

@@ -18,22 +18,28 @@ class DealDefinition:
     """A "deal identified" signal, expressed as a Marketo activity.
 
     name: label shown on the report (e.g. "New Linac").
-    activity_type_id: the Marketo activity type that represents the signal.
-    attribute / value: optional primary-attribute filter applied to each
-        activity (e.g. attribute "Product Line", value "SGRT") for cases where
-        a single activity type covers several deal kinds.
+    activity_name: human-readable Marketo activity type to match by name —
+        recommended, since ids vary by instance (e.g. "New Linac Notification").
+    activity_type_id: numeric activity type id (optional; only needed if you
+        do not know the activity name).
+    attribute / value: optional primary-attribute filter on each activity
+        (e.g. attribute "Product Line", value "SGRT") for cases where a
+        single activity type covers several deal kinds.
     """
 
     name: str
-    activity_type_id: int
+    activity_name: str | None = None
+    activity_type_id: int | None = None
     attribute: str | None = None
     value: str | None = None
 
     @staticmethod
     def from_dict(d: dict[str, Any]) -> "DealDefinition":
+        aid = d.get("activity_type_id")
         return DealDefinition(
             name=d["name"],
-            activity_type_id=int(d["activity_type_id"]),
+            activity_name=d.get("activity_name"),
+            activity_type_id=int(aid) if aid not in (None, "") else None,
             attribute=d.get("attribute"),
             value=d.get("value"),
         )

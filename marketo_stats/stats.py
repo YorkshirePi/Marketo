@@ -7,15 +7,61 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Callable, Iterator
 
-from .client import (
-    ACTIVITY_CLICK_LINK,
-    ACTIVITY_FILL_OUT_FORM,
-    ACTIVITY_NEW_LEAD,
-    ACTIVITY_UNSUBSCRIBE_EMAIL,
-    MarketoClient,
-    MarketoError,
-)
-from .config import Config
+from .client import MarketoClient, MarketoError
+from .config import Config, DealDefinition
+
+# Fallback ids if a Marketo instance does not return the standard activity
+# types via the discovery endpoint. Real ids vary by instance, so we always
+# prefer to look them up by name.
+_STANDARD_ACTIVITY_NAMES = {
+    "new_lead": "New Lead",
+    "fill_form": "Fill Out Form",
+    "click_link": "Click Link",
+    "unsubscribe": "Unsubscribe Email",
+}
+
+
+def _resolve_activity_ids(
+    client: MarketoClient, notes: list[str]
+) -> dict[str, int | None]:
+    try:
+        types = client.activity_types()
+    except MarketoError as exc:
+        notes.append(f"Could not list activity types: {exc}")
+        return {k: None for k in _STANDARD_ACTIVITY_NAMES}
+    out: dict[str, int | None] = {}
+    for key, name in _STANDARD_ACTIVITY_NAMES.items():
+        out[key] = types.get(name)
+        if out[key] is None:
+            notes.append(
+                f"Activity '{name}' not found in this Marketo instance; "
+                f"that metric will be 0."
+            )
+    return out
+
+
+def _resolve_deal_ids(
+    client: MarketoClient,
+    deals: list[DealDefinition],
+    notes: list[str],
+) -> list[tuple[DealDefinition, int]]:
+    try:
+        types = client.activity_types()
+    except MarketoError:
+        types = {}
+    resolved: list[tuple[DealDefinition, int]] = []
+    for d in deals:
+        aid = d.activity_type_id
+        if not aid and d.activity_name:
+            aid = types.get(d.activity_name)
+        if not aid:
+            notes.append(
+                f"Deal '{d.name}' has no resolvable Marketo activity "
+                f"(set activity_name or activity_type_id in config)."
+            )
+            continue
+        resolved.append((d, aid))
+    return resolved
 
 
 @dataclass
@@ -107,16 +153,11 @@ def gather(client: MarketoClient, cfg: Config, year: int, month: int) -> Monthly
     stats = MonthlyStats(year=year, month=month)
     start, _end, end_dt = _window(year, month, cfg.utc_offset)
 
-    deal_type_ids = sorted({d.activity_type_id for d in cfg.deal_definitions})
-    # One activity sweep covers contacts, unsubscribes, forms, links, deals.
+    ids = _resolve_activity_ids(client, stats.notes)
+    deals = _resolve_deal_ids(client, cfg.deal_definitions, stats.notes)
+
     wanted_types = sorted(
-        {
-            ACTIVITY_NEW_LEAD,
-            ACTIVITY_UNSUBSCRIBE_EMAIL,
-            ACTIVITY_FILL_OUT_FORM,
-            ACTIVITY_CLICK_LINK,
-            *deal_type_ids,
-        }
+        {v for v in ids.values() if v is not None} | {aid for _, aid in deals}
     )
 
     new_lead_ids: list[int] = []
@@ -124,33 +165,34 @@ def gather(client: MarketoClient, cfg: Config, year: int, month: int) -> Monthly
 
     try:
         token = client.paging_token(start)
-        # activityTypeIds is capped at 10 per request; chunk if needed.
         for i in range(0, len(wanted_types), 10):
             chunk = wanted_types[i : i + 10]
             for row in client.iter_activities(token, chunk):
                 adate = _activity_date(row)
                 if adate and adate > end_dt:
-                    break  # ascending order -> past the window
+                    break
                 tid = row.get("activityTypeId")
-                if tid == ACTIVITY_NEW_LEAD:
+                if tid == ids["new_lead"]:
                     stats.new_contacts += 1
                     if row.get("leadId"):
                         new_lead_ids.append(int(row["leadId"]))
-                elif tid == ACTIVITY_UNSUBSCRIBE_EMAIL:
+                elif tid == ids["unsubscribe"]:
                     stats.unsubscribes += 1
-                elif tid == ACTIVITY_FILL_OUT_FORM:
-                    if int(_attr(row, "Form Name") or 0) in cfg.brochure_form_ids or (
-                        row.get("primaryAttributeValueId") in cfg.brochure_form_ids
-                    ):
+                elif tid == ids["fill_form"]:
+                    form_id = (
+                        row.get("primaryAttributeValueId")
+                        or int(_attr(row, "Form Name") or 0)
+                    )
+                    if form_id in cfg.brochure_form_ids:
                         stats.brochure_downloads += 1
-                elif tid == ACTIVITY_CLICK_LINK:
+                elif tid == ids["click_link"]:
                     link = (_attr(row, "Webpage URL") or "") + (
                         _attr(row, "Link") or ""
                     )
                     if any(p.lower() in link.lower() for p in cfg.brochure_link_patterns):
                         stats.brochure_downloads += 1
-                for d in cfg.deal_definitions:
-                    if tid != d.activity_type_id:
+                for d, aid in deals:
+                    if tid != aid:
                         continue
                     if d.attribute and _attr(row, d.attribute) != d.value:
                         continue
@@ -176,18 +218,34 @@ def gather(client: MarketoClient, cfg: Config, year: int, month: int) -> Monthly
     # excluding any leads that are unsubscribed / suspended / invalid.
     if cfg.marketable_list_id is not None:
         try:
+            scanned = 0
+            rej_unsub = rej_susp = rej_invalid = 0
             count = 0
             for lead in client.iter_list_members(
                 cfg.marketable_list_id,
                 ["unsubscribed", "marketingSuspended", "emailInvalid"],
             ):
-                if (
-                    not lead.get("unsubscribed")
-                    and not lead.get("marketingSuspended")
-                    and not lead.get("emailInvalid")
-                ):
+                scanned += 1
+                if lead.get("unsubscribed"):
+                    rej_unsub += 1
+                elif lead.get("marketingSuspended"):
+                    rej_susp += 1
+                elif lead.get("emailInvalid"):
+                    rej_invalid += 1
+                else:
                     count += 1
             stats.marketable_contacts = count
+            if scanned == 0:
+                stats.notes.append(
+                    f"Marketable list id {cfg.marketable_list_id} returned no "
+                    "members — check the list exists and the API user can see it."
+                )
+            else:
+                stats.notes.append(
+                    f"Marketable: scanned {scanned:,} list members "
+                    f"(excluded {rej_unsub:,} unsubscribed, "
+                    f"{rej_susp:,} suspended, {rej_invalid:,} invalid)."
+                )
         except MarketoError as exc:
             stats.notes.append(f"Marketable contacts unavailable: {exc}")
     else:

@@ -108,7 +108,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--demo", action="store_true", help="Render sample data without calling Marketo"
     )
+    parser.add_argument(
+        "--list-activities",
+        action="store_true",
+        help="Print every activity type in your Marketo instance and exit "
+        "(useful for finding the right name for deal_definitions)",
+    )
     args = parser.parse_args(argv)
+
+    if args.list_activities:
+        cfg = Config.load(args.config)
+        cfg.require_connection()
+        client = MarketoClient(cfg.base_url, cfg.client_id, cfg.client_secret)
+        for name, aid in sorted(client.activity_types().items()):
+            print(f"  {aid:>6}  {name}")
+        return 0
 
     anchor = _parse_month(args.month) if args.month else _prev_month()
 

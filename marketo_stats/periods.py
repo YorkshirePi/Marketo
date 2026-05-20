@@ -42,31 +42,50 @@ def _span(sy: int, sm: int, ey: int, em: int) -> list[tuple[int, int]]:
     return out
 
 
+def _trend_with_overlay(name: str, a: list[tuple[int, int]]) -> Plan:
+    """Trend over months `a`, overlaying the same months a year earlier."""
+    b = [(y - 1, m) for (y, m) in a]
+    cats = [f"{calendar.month_abbr[m]} {str(y)[2:]}" for (y, m) in a]
+    return Plan(
+        name=name,
+        title=(
+            f"{calendar.month_name[a[0][1]]} {a[0][0]} – "
+            f"{calendar.month_name[a[-1][1]]} {a[-1][0]} "
+            f"(with prior year)"
+        ),
+        kind="compare",
+        months=b + a,
+        cat_labels=cats,
+        a_label="Selected period",
+        b_label="Previous year",
+        a_months=a,
+        b_months=b,
+    )
+
+
 def plan_range(sy: int, sm: int, ey: int, em: int) -> Plan:
     if (sy, sm) > (ey, em):
         raise SystemExit("Start month must not be after end month.")
     months = _span(sy, sm, ey, em)
-    return Plan(
-        name=(
-            f"marketo_stats_{_tag(sy, sm)}"
-            + ("" if len(months) == 1 else f"_to_{_tag(ey, em)}")
-        ),
-        title="",
-        kind="trend",
-        months=months,
-        trend_months=months,
+    if len(months) == 1:
+        # single-month range keeps the simple card view
+        return Plan(
+            name=f"marketo_stats_{_tag(sy, sm)}",
+            title="",
+            kind="trend",
+            months=months,
+            trend_months=months,
+        )
+    return _trend_with_overlay(
+        f"marketo_stats_{_tag(sy, sm)}_to_{_tag(ey, em)}", months
     )
 
 
 def plan_last12(anchor_y: int, anchor_m: int) -> Plan:
     sy, sm = _add_months(anchor_y, anchor_m, -11)
     months = _span(sy, sm, anchor_y, anchor_m)
-    return Plan(
-        name=f"marketo_stats_last12_{_tag(anchor_y, anchor_m)}",
-        title="",
-        kind="trend",
-        months=months,
-        trend_months=months,
+    return _trend_with_overlay(
+        f"marketo_stats_last12_{_tag(anchor_y, anchor_m)}", months
     )
 
 
